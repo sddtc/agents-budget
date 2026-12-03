@@ -15,7 +15,7 @@ Add to `.claude/settings.json`:
       {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
-          { "type": "command", "command": "npx --yes agents-budget hook", "timeout": 10 }
+          { "type": "command", "command": "npx --yes github:sddtc/agents-budget hook", "timeout": 10 }
         ]
       }
     ]
@@ -30,10 +30,14 @@ A denied write tells the agent the numbers and where the content should go inste
 ## CI / pre-commit
 
 ```sh
-npx --yes agents-budget check --base origin/main
+npx --yes github:sddtc/agents-budget check --base origin/main
 ```
 
 Compares each instruction file in the working tree (any depth, symlinks counted once) with the same path at the base ref. Exits 1 if any file over budget grew, 2 on usage errors. In CI, make sure the base ref is fetched (for example `fetch-depth: 0`). Without `--base` it uses `origin/main` if present, else `main`.
+
+## Raising a budget
+
+An agent may lower a budget in `.agents-budget.json` but never raise one: the hook denies the edit, and `check` fails any PR whose budgets are higher than the base ref's (judging its files against the base budgets). Raising is a human edit of the file. In CI the PR then needs `check --allow-budget-raise`, for example in a job that runs only when a human applies a label or triggers it.
 
 ## Config
 
@@ -51,5 +55,6 @@ The default budget is 8192 bytes. A per-file entry (repo-relative path, `/` sepa
 ## Limits
 
 - The hook only sees Claude Code Edit, Write and MultiEdit calls in sessions where it is installed. It does not see Bash redirection, other agents, or humans. That is why `check` exists.
+- The hook also guards `.agents-budget.json` only against Claude Code Edit and Write calls (and MultiEdit).
 - The hook fails open on anything it cannot evaluate. `check` is the backstop.
 - It judges size, not whether a rule is redundant.
