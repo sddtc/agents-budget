@@ -57,3 +57,32 @@ export function denyMessage(verdict, displayPath) {
     `Edits that shrink the file are always allowed.`,
   ].join("\n");
 }
+
+export const CONFIG_FILE_NAME = ".agents-budget.json";
+
+export function budgetRaises(beforeConfig, afterConfig) {
+  const keys = new Set([
+    ...Object.keys(beforeConfig?.files ?? {}),
+    ...Object.keys(afterConfig?.files ?? {}),
+  ]);
+  const raises = [];
+  const topBefore = typeof beforeConfig?.budget === "number" ? beforeConfig.budget : DEFAULT_BUDGET;
+  const topAfter = typeof afterConfig?.budget === "number" ? afterConfig.budget : DEFAULT_BUDGET;
+  if (topAfter > topBefore) raises.push({ key: "*", before: topBefore, after: topAfter });
+  for (const key of keys) {
+    const before = resolveBudget(beforeConfig, key);
+    const after = resolveBudget(afterConfig, key);
+    if (after > before) raises.push({ key, before, after });
+  }
+  return raises;
+}
+
+export function budgetRaiseMessage(raises) {
+  return [
+    `Budgets in ${CONFIG_FILE_NAME} can only be lowered by an agent. Raising one is a human decision.`,
+    `This change raises:`,
+    ...raises.map((r) => `- ${r.key === "*" ? "budget (default for all files)" : r.key}: ${r.before} -> ${r.after} bytes`),
+    `Make the content fit instead: move it to one of the four destinations listed when a write is denied for growing an over-budget file (an existing check, a comment next to the code, the commit message, or trimming text a check already covers).`,
+    `If the content truly needs a bigger budget, ask the user to change ${CONFIG_FILE_NAME} themselves.`,
+  ].join("\n");
+}
