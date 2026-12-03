@@ -1,0 +1,11 @@
+{
+  "name": "agents-budget",
+  "version": "0.0.0",
+  "description": "Stop AGENTS.md and CLAUDE.md from growing: a byte budget enforced when an agent writes the file and again in CI.",
+  "type": "module",
+  "bin": { "agents-budget": "src/cli.mjs" },
+  "files": ["src"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}
