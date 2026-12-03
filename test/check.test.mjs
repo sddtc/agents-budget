@@ -71,3 +71,33 @@ test("--help prints usage", () => {
   assert.equal(r.code, 0);
   assert.match(r.out, /Usage/);
 });
+
+const grown = "x".repeat(120);
+function raisedRepo() {
+  const dir = branchRepo({ "AGENTS.md": "x".repeat(90) });
+  write(dir, "AGENTS.md", grown);
+  write(dir, ".agents-budget.json", JSON.stringify({ budget: 200 }));
+  return dir;
+}
+
+test("a PR that raises its own budget fails and is still judged by the base budget", () => {
+  const r = run(raisedRepo(), ["check", "--base", "main"]);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /raised\s+\*\s+100 -> 200/);
+  assert.match(r.out, /over\s+AGENTS\.md/);
+});
+
+test("--allow-budget-raise prints the raise and uses the new budget", () => {
+  const r = run(raisedRepo(), ["check", "--base", "main", "--allow-budget-raise"]);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /raised\s+\*\s+100 -> 200/);
+  assert.match(r.out, /ok\s+AGENTS\.md 120\/200/);
+});
+
+test("lowering the budget prints no raise line", () => {
+  const dir = branchRepo({ "AGENTS.md": "a" });
+  write(dir, ".agents-budget.json", JSON.stringify({ budget: 50 }));
+  const r = run(dir, ["check", "--base", "main"]);
+  assert.equal(r.code, 0);
+  assert.doesNotMatch(r.out, /raised/);
+});

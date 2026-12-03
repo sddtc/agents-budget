@@ -72,3 +72,45 @@ test("multi-byte content is counted in bytes", () => {
   const r = hook(dir, { tool_name: "Write", tool_input: { file_path: path.join(dir, "AGENTS.md"), content: "é".repeat(51) } });
   assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny");
 });
+
+const cfgEdit = (dir, old_string, new_string) =>
+  hook(dir, { tool_name: "Edit", tool_input: { file_path: path.join(dir, ".agents-budget.json"), old_string, new_string } });
+const reasonOf = (r) => JSON.parse(r.out).hookSpecificOutput;
+
+test("Edit raising the top-level budget is denied with the raise message", () => {
+  const dir = makeRepo({}, { budget: 100 });
+  const out = reasonOf(cfgEdit(dir, '"budget":100', '"budget":200'));
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /human decision/);
+  assert.match(out.permissionDecisionReason, /100 -> 200/);
+});
+
+test("Edit raising one file entry is denied", () => {
+  const dir = makeRepo({}, { budget: 100, files: { "a/AGENTS.md": 50 } });
+  const out = reasonOf(cfgEdit(dir, ":50", ":60"));
+  assert.match(out.permissionDecisionReason, /a\/AGENTS\.md: 50 -> 60/);
+});
+
+test("Edit lowering a budget passes silently", () => {
+  const dir = makeRepo({}, { budget: 100 });
+  const r = cfgEdit(dir, '"budget":100', '"budget":50');
+  assert.deepEqual([r.code, r.out], [0, ""]);
+});
+
+test("Write creating a config above the default is denied", () => {
+  const dir = makeRepo({}, null);
+  const r = hook(dir, { tool_name: "Write", tool_input: { file_path: path.join(dir, ".agents-budget.json"), content: '{"budget":9000}' } });
+  assert.equal(reasonOf(r).permissionDecision, "deny");
+});
+
+test("Write creating a config at or below the default passes silently", () => {
+  const dir = makeRepo({}, null);
+  const r = hook(dir, { tool_name: "Write", tool_input: { file_path: path.join(dir, ".agents-budget.json"), content: '{"budget":8192}' } });
+  assert.deepEqual([r.code, r.out], [0, ""]);
+});
+
+test("config edit producing invalid JSON fails open", () => {
+  const dir = makeRepo({}, { budget: 100 });
+  const r = cfgEdit(dir, '"budget":100', '"budget":');
+  assert.deepEqual([r.code, r.out], [0, ""]);
+});

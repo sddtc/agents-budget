@@ -4,13 +4,16 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
   isInstructionFile, judge, applyEdit, denyMessage, resolveBudget,
+  budgetRaises, budgetRaiseMessage, CONFIG_FILE_NAME,
 } from "./core.mjs";
 
 const USAGE = `agents-budget: keep AGENTS.md and CLAUDE.md from growing.
 
 Usage:
   agents-budget hook                 Claude Code PreToolUse hook (JSON on stdin)
-  agents-budget check [--base <ref>] Compare working tree to a base ref (default origin/main, else main)
+  agents-budget check [--base <ref>] [--allow-budget-raise]
+                                     Compare working tree to a base ref (default origin/main, else main).
+                                     A budget raised vs the base fails unless --allow-budget-raise.
   agents-budget --help
 
 Config: <repo>/.agents-budget.json  { "budget": 8192, "files": { "path/AGENTS.md": 4096 } }
@@ -44,6 +47,8 @@ function runHook() {
     const abs = path.resolve(input.cwd ?? process.cwd(), target);
     let real = abs;
     try { real = fs.realpathSync(abs); } catch {}
+    const isConfig = (p) => path.basename(p) === CONFIG_FILE_NAME;
+    if (isConfig(abs) || isConfig(real)) return guardConfig(input, real);
     if (!isInstructionFile(abs) && !isInstructionFile(real)) return;
     let current = "";
     try { current = fs.readFileSync(real, "utf8"); } catch (e) {
@@ -56,16 +61,36 @@ function runHook() {
     const budget = resolveBudget(loadConfig(root), rel);
     const verdict = judge({ before: bytes(current), after: bytes(next), budget });
     if (verdict.kind !== "deny") return;
-    process.stdout.write(JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: denyMessage(verdict, rel),
-      },
-    }));
+    deny(denyMessage(verdict, rel));
   } catch {
     // fail open
   }
+}
+
+function deny(reason) {
+  process.stdout.write(JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  }));
+}
+
+function guardConfig(input, real) {
+  let current = "";
+  try { current = fs.readFileSync(real, "utf8"); } catch (e) {
+    if (e.code !== "ENOENT") return;
+  }
+  const next = applyEdit(current, input.tool_name, input.tool_input);
+  if (next === null) return;
+  let before, after;
+  try {
+    before = current === "" ? {} : JSON.parse(current);
+    after = JSON.parse(next);
+  } catch { return; }
+  const raises = budgetRaises(before, after);
+  if (raises.length > 0) deny(budgetRaiseMessage(raises));
 }
 
 const git = (cwd, ...args) =>
@@ -78,8 +103,10 @@ function usageError(msg) {
 
 function runCheck(argv) {
   let base = null;
+  let allowRaise = false;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--base") {
+    if (argv[i] === "--allow-budget-raise") allowRaise = true;
+    else if (argv[i] === "--base") {
       base = argv[++i];
       if (!base) usageError("--base needs a ref");
     } else usageError(`unknown argument ${argv[i]}`);
@@ -98,8 +125,15 @@ function runCheck(argv) {
 
   const listed = git(root, "ls-files", "-co", "--exclude-standard", "-z").split("\0").filter(Boolean);
   const seen = new Set();
-  const config = loadConfig(root);
+  const workingConfig = loadConfig(root);
+  let baseConfig = {};
+  try { baseConfig = JSON.parse(git(root, "show", `${base}:${CONFIG_FILE_NAME}`)); } catch {}
   let failed = false;
+  for (const r of budgetRaises(baseConfig, workingConfig)) {
+    console.log(`raised ${r.key} ${r.before} -> ${r.after} bytes`);
+    if (!allowRaise) failed = true;
+  }
+  const config = allowRaise ? workingConfig : baseConfig;
   for (const file of listed) {
     if (!isInstructionFile(file)) continue;
     let real;
